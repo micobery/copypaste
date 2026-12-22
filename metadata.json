@@ -1,0 +1,6 @@
+{
+  "name": "Hamnevis — دفتر پیام و پاسخ مشترک",
+  "description": "دو کادر متن بزرگ برای تبادل پیام و پاسخ مشترک بین دو نفر همراه با ذخیره زنده و دانلود فایل لاگ.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

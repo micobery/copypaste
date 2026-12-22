@@ -1,0 +1,198 @@
+{
+  "entities": {
+    "Room": {
+      "title": "Room",
+      "description": "Shared two-box message and reply workspace identified by a room code.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "URL-safe room identifier matching document ID.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title for the shared room.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase UID of the room creator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "isOpen": {
+          "type": "boolean",
+          "description": "When true, verified signed-in users with the room code can view and contribute."
+        },
+        "topBoxText": {
+          "type": "string",
+          "description": "Latest submitted text from the top message input box.",
+          "maxLength": 5000
+        },
+        "topBoxAuthorName": {
+          "type": "string",
+          "description": "Display label of the author of the latest top message.",
+          "maxLength": 60
+        },
+        "topBoxUpdatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the top message box was last updated."
+        },
+        "bottomBoxText": {
+          "type": "string",
+          "description": "Latest submitted text from the bottom reply input box.",
+          "maxLength": 5000
+        },
+        "bottomBoxAuthorName": {
+          "type": "string",
+          "description": "Display label of the author of the latest bottom reply.",
+          "maxLength": 60
+        },
+        "bottomBoxUpdatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the bottom reply box was last updated."
+        },
+        "entryCount": {
+          "type": "number",
+          "description": "Total number of log entries recorded in the room."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room was last updated."
+        }
+      },
+      "required": [
+        "roomId",
+        "title",
+        "ownerId",
+        "isOpen",
+        "topBoxText",
+        "topBoxAuthorName",
+        "topBoxUpdatedAt",
+        "bottomBoxText",
+        "bottomBoxAuthorName",
+        "bottomBoxUpdatedAt",
+        "entryCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LogEntry": {
+      "title": "LogEntry",
+      "description": "Immutable chronological message or reply entry persisted in the room log.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "Parent room ID matching path variable.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "boxType": {
+          "type": "string",
+          "description": "Which input box submitted this entry.",
+          "enum": ["message", "reply"]
+        },
+        "text": {
+          "type": "string",
+          "description": "Full text content submitted by the user.",
+          "minLength": 1,
+          "maxLength": 5000
+        },
+        "authorId": {
+          "type": "string",
+          "description": "Firebase UID of the author.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Non-PII display label of the author.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "replyToId": {
+          "type": "string",
+          "description": "Optional entry ID that this reply responds to.",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the entry was created."
+        }
+      },
+      "required": [
+        "roomId",
+        "boxType",
+        "text",
+        "authorId",
+        "authorName",
+        "replyToId",
+        "createdAt"
+      ]
+    },
+    "SavedRoom": {
+      "title": "SavedRoom",
+      "description": "Private index of rooms visited or created by a signed-in user.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "URL-safe room identifier.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase UID of the user who owns this saved list item.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Cached room title.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room reference was saved."
+        }
+      },
+      "required": ["roomId", "ownerUid", "title", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Shared two-box workspace room metadata and latest box snapshots (no PII)."
+    },
+    "/rooms/{roomId}/entries/{entryId}": {
+      "schema": { "$ref": "#/entities/LogEntry" },
+      "description": "Immutable append-only log of all messages and replies for a room."
+    },
+    "/users/{userId}/savedRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/SavedRoom" },
+      "description": "Private list of rooms accessible to a specific user without listing all rooms globally."
+    }
+  }
+}

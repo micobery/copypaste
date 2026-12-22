@@ -1,0 +1,297 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Primitive Helpers ----
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 64
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function roomPath(roomId) {
+      return /databases/$(database)/documents/rooms/$(roomId);
+    }
+
+    function parentRoom(roomId) {
+      return get(roomPath(roomId)).data;
+    }
+
+    function canAccessRoomData(roomData) {
+      return roomData.isOpen == true
+        || roomData.ownerId == request.auth.uid;
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll([
+          'roomId',
+          'title',
+          'ownerId',
+          'isOpen',
+          'topBoxText',
+          'topBoxAuthorName',
+          'topBoxUpdatedAt',
+          'bottomBoxText',
+          'bottomBoxAuthorName',
+          'bottomBoxUpdatedAt',
+          'entryCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomId',
+          'title',
+          'ownerId',
+          'isOpen',
+          'topBoxText',
+          'topBoxAuthorName',
+          'topBoxUpdatedAt',
+          'bottomBoxText',
+          'bottomBoxAuthorName',
+          'bottomBoxUpdatedAt',
+          'entryCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.roomId == roomId
+        && isValidRoomId(data.roomId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 80
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.isOpen is bool
+        && data.topBoxText is string
+        && data.topBoxText.size() <= 5000
+        && data.topBoxAuthorName is string
+        && data.topBoxAuthorName.size() <= 60
+        && data.topBoxUpdatedAt is timestamp
+        && data.bottomBoxText is string
+        && data.bottomBoxText.size() <= 5000
+        && data.bottomBoxAuthorName is string
+        && data.bottomBoxAuthorName.size() <= 60
+        && data.bottomBoxUpdatedAt is timestamp
+        && data.entryCount is int
+        && data.entryCount >= 0
+        && data.entryCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLogEntry(data, roomId) {
+      return data.keys().hasAll([
+          'roomId',
+          'boxType',
+          'text',
+          'authorId',
+          'authorName',
+          'replyToId',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'roomId',
+          'boxType',
+          'text',
+          'authorId',
+          'authorName',
+          'replyToId',
+          'createdAt'
+        ])
+        && data.roomId == roomId
+        && isValidRoomId(data.roomId)
+        && data.boxType is string
+        && (data.boxType == 'message' || data.boxType == 'reply')
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 5000
+        && data.authorId is string
+        && isValidId(data.authorId)
+        && data.authorName is string
+        && data.authorName.size() >= 1
+        && data.authorName.size() <= 60
+        && data.replyToId is string
+        && data.replyToId.size() <= 128
+        && (data.replyToId == '' || isValidId(data.replyToId))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSavedRoom(data, roomId, userId) {
+      return data.keys().hasAll(['roomId', 'ownerUid', 'title', 'createdAt'])
+        && data.keys().hasOnly(['roomId', 'ownerUid', 'title', 'createdAt'])
+        && data.roomId == roomId
+        && isValidRoomId(data.roomId)
+        && data.ownerUid == userId
+        && isValidId(data.ownerUid)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    // ---- Shared Rooms ----
+    match /rooms/{roomId} {
+      // Allow checking existence (resource == null) so a user can initialize a new room code
+      allow get: if isSignedIn()
+        && isValidRoomId(roomId)
+        && (resource == null || canAccessRoomData(existing()));
+
+      // Never allow scraping/listing all rooms globally
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidRoomId(roomId)
+        && isValidRoom(incoming(), roomId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().entryCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().topBoxUpdatedAt == request.time
+        && incoming().bottomBoxUpdatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidRoomId(roomId)
+        && isValidRoom(incoming(), roomId)
+        && incoming().roomId == existing().roomId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Post top box message
+          (
+            canAccessRoomData(existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'topBoxText',
+              'topBoxAuthorName',
+              'topBoxUpdatedAt',
+              'entryCount',
+              'updatedAt'
+            ])
+            && incoming().entryCount == existing().entryCount + 1
+            && incoming().topBoxUpdatedAt == request.time
+          )
+          // Action: Post bottom box reply
+          || (
+            canAccessRoomData(existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'bottomBoxText',
+              'bottomBoxAuthorName',
+              'bottomBoxUpdatedAt',
+              'entryCount',
+              'updatedAt'
+            ])
+            && incoming().entryCount == existing().entryCount + 1
+            && incoming().bottomBoxUpdatedAt == request.time
+          )
+          // Action: Owner updates room title or open status
+          || (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'isOpen',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSignedIn()
+        && isValidRoomId(roomId)
+        && existing().ownerId == request.auth.uid;
+
+      // ---- Immutable Chronological Log Entries ----
+      match /entries/{entryId} {
+        allow get: if isSignedIn()
+          && isValidRoomId(roomId)
+          && isValidId(entryId)
+          && exists(roomPath(roomId))
+          && canAccessRoomData(parentRoom(roomId));
+
+        allow list: if isSignedIn()
+          && resource.data.roomId == roomId
+          && exists(roomPath(roomId))
+          && canAccessRoomData(parentRoom(roomId));
+
+        allow create: if isSignedIn()
+          && isValidRoomId(roomId)
+          && isValidId(entryId)
+          && isValidLogEntry(incoming(), roomId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && existsAfter(roomPath(roomId))
+          && canAccessRoomData(getAfter(roomPath(roomId)).data);
+
+        // Append-only log: entries cannot be rewritten
+        allow update: if false;
+
+        allow delete: if isSignedIn()
+          && isValidRoomId(roomId)
+          && isValidId(entryId)
+          && exists(roomPath(roomId))
+          && (
+            existing().authorId == request.auth.uid
+            || parentRoom(roomId).ownerId == request.auth.uid
+          );
+      }
+    }
+
+    // ---- Per-User Private Room Bookmarks (Zero PII) ----
+    match /users/{userId}/savedRooms/{roomId} {
+      allow get: if isSignedIn()
+        && isValidId(userId)
+        && isValidRoomId(roomId)
+        && request.auth.uid == userId;
+
+      allow list: if isSignedIn()
+        && request.auth.uid == userId
+        && resource.data.ownerUid == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidRoomId(roomId)
+        && request.auth.uid == userId
+        && isValidSavedRoom(incoming(), roomId, userId)
+        && incoming().createdAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidRoomId(roomId)
+        && request.auth.uid == userId
+        && isValidSavedRoom(incoming(), roomId, userId)
+        && incoming().roomId == existing().roomId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title']);
+
+      allow delete: if isSignedIn()
+        && isValidId(userId)
+        && isValidRoomId(roomId)
+        && request.auth.uid == userId;
+    }
+  }
+}
